@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Warehouse Pallet Manager</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* UI Polish */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .app-container { font-family: 'Inter', sans-serif; min-height: 100vh; background-color: #f8fafc; }
+        
+        /* Map Styles */
+        .rack { fill: #94a3b8; cursor: pointer; stroke: #475569; stroke-width: 0.5px; transition: fill 0.2s; }
+        .rack:hover { fill: #64748b; }
+        .rack.occupied { fill: #10b981; }
+        .rack.occupied:hover { fill: #059669; }
+        .rack.selected { fill: #2563eb !important; stroke: #1e3a8a; stroke-width: 1px; }
+        .isle, .loading { fill: #e2e8f0; pointer-events: none; }
+        .map-label { fill: #0f172a; font-size: 10px; font-weight: bold; pointer-events: none; }
+
+        /* Form & Search Styles */
+        .item-input { padding: 8px; border: 1px solid #ccc; border-radius: 6px 0 0 6px; width: 100%; }
+        .item-input:focus { border-color: #3b82f6; outline: none; }
+        .search-trigger-btn { background-color: #e2e8f0; border: 1px solid #ccc; border-left: none; border-radius: 0 6px 6px 0; padding: 0 10px; cursor: pointer; color: #475569; }
+        .search-trigger-btn:hover { background-color: #cbd5e1; }
+        .qty-edit-input { width: 60px; padding: 4px; border: 1px solid #d1d5db; border-radius: 4px; text-align: center; }
+        
+        /* Autocomplete Dropdown */
+        .autocomplete-results { position: absolute; top: 100%; left: 0; right: 0; z-index: 50; background: white; border: 1px solid #cbd5e1; border-radius: 0.5rem; max-height: 15rem; overflow-y: auto; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        .autocomplete-item { padding: 0.5rem 0.75rem; cursor: pointer; border-bottom: 1px solid #f1f5f9; }
+        .autocomplete-item:hover { background-color: #eff6ff; }
+    </style>
+</head>
+<body>
+    <div id="app" class="app-container p-4 md:p-8">
+        <!-- Header -->
+        <header class="mb-8 bg-white shadow-lg rounded-xl p-6 flex flex-col md:flex-row justify-between items-start md:items-center">
+            <img src="Logo-C.png" alt="Company Logo" class="h-16 w-auto mb-4 md:mb-0 object-contain" onerror="this.style.display='none'; document.getElementById('backup-title').classList.remove('hidden')">
+            <h1 id="backup-title" class="hidden text-3xl font-bold text-blue-700">Warehouse Manager</h1>
+            
+            <div class="flex items-center space-x-4">
+                <button id="search-btn" disabled class="bg-teal-600 hover:bg-teal-700 text-white font-bold py-2 px-4 rounded-lg shadow-md disabled:opacity-50">🔍 Find Item</button>
+                <button id="product-catalog-btn" disabled class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md disabled:opacity-50">📦 Catalog</button>
+                <button id="strategy-btn" disabled class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded-lg shadow-md disabled:opacity-50">✨ Strategy</button>
+                <div id="auth-status" class="text-sm text-gray-600 hidden">Loading...</div>
+            </div>
+        </header>
+
+        <!-- Status Bar for Errors -->
+        <div id="status-log" class="mb-4 p-4 rounded-lg bg-yellow-50 text-yellow-800 border border-yellow-200 text-sm hidden">
+            <strong>System Status:</strong> <span id="status-message">Initializing...</span>
+        </div>
+
+        <!-- Main Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-8">
+            <!-- Left: Map -->
+            <div class="bg-white p-6 rounded-xl shadow-lg lg:col-span-2">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-semibold text-blue-600">Warehouse Map</h2>
+                    <div class="flex items-center space-x-2">
+                        <label for="level-filter" class="font-medium text-gray-700 text-sm">Level:</label>
+                        <select id="level-filter" class="p-1 border rounded text-sm"><option value="ALL">ALL</option><option value="L1">L1</option><option value="L2">L2</option><option value="L3">L3</option><option value="L4">L4</option></select>
+                    </div>
+                </div>
+                <div id="warehouse-map-container" class="w-full overflow-x-auto p-2 border rounded bg-gray-50 flex justify-center" style="min-height: 200px;"></div>
+            </div>
+
+            <!-- Right: Bay Panel -->
+            <div id="bay-details-panel" class="bg-white p-6 rounded-xl shadow-lg lg:col-span-1 border-2 border-dashed border-gray-300 flex items-center justify-center min-h-[400px]">
+                <p id="bay-prompt-message" class="text-gray-500">Click a rack on the map.</p>
+                <div id="bay-content" class="w-full hidden">
+                    <h3 class="text-xl font-bold mb-4 text-blue-700 border-b pb-2">Bay: <span id="current-location-display"></span></h3>
+                    
+                    <!-- EDIT Mode -->
+                    <div id="current-inventory-section" class="mb-6">
+                        <h4 class="font-semibold text-gray-800 mb-2">Edit Inventory</h4>
+                        <div id="current-pallet-data" class="bg-gray-50 p-2 rounded border"></div>
+                        <div id="bay-action-buttons" class="mt-4 flex flex-col gap-2"></div>
+                    </div>
+
+                    <!-- ADD Mode -->
+                    <div id="add-inventory-section">
+                        <h4 class="font-semibold text-green-700 mb-2">Add New Pallet</h4>
+                        <form id="add-pallet-form">
+                            <input type="text" id="new-pallet-id" placeholder="Pallet ID (PLT-XXXX)" required class="p-2 border rounded mb-3 w-full">
+                            <input type="hidden" id="form-location">
+                            <div class="overflow-x-auto mb-3"><table class="w-full text-sm"><thead><tr><th class="text-left">Item Name</th><th class="w-20">Qty</th></tr></thead><tbody id="item-rows-container"></tbody></table></div>
+                            <div class="flex justify-between mb-4"><button type="button" id="add-item-line" class="text-blue-600 text-sm">+ Add Line</button><span id="line-count" class="text-gray-500 text-xs"></span></div>
+                            <button type="submit" id="submit-new-pallet" class="w-full bg-green-600 text-white font-bold py-2 rounded">Register</button>
+                        </form>
+                        <div id="item-form-message" class="mt-3 text-sm hidden"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom: List View -->
+        <div class="bg-white p-6 rounded-xl shadow-lg">
+            <h2 class="text-xl font-semibold mb-4 text-blue-600">Current Inventory</h2>
+            <div id="loading-indicator" class="text-center py-8 text-gray-500"><div class="animate-spin inline-block w-6 h-6 border-4 border-blue-500 border-t-transparent rounded-full"></div> Connecting...</div>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200"><thead class="bg-gray-50"><tr><th class="px-4 py-3 text-left text-xs uppercase">ID</th><th class="px-4 py-3 text-left text-xs uppercase">Loc</th><th class="px-4 py-3 text-left text-xs uppercase">Contents</th><th class="px-4 py-3 text-right text-xs uppercase">Actions</th></tr></thead><tbody id="pallets-table-body" class="divide-y divide-gray-200"></tbody></table>
+            </div>
+            <div id="no-pallets" class="text-center py-8 text-gray-500 hidden">No pallets found.</div>
+        </div>
+    </div>
+
+    <!-- MODALS -->
+    <!-- Catalog Modal -->
+    <div id="product-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col"><div class="flex justify-between mb-4"><h3 class="text-xl font-bold">Catalog</h3><div><label class="bg-green-600 text-white px-3 py-2 rounded cursor-pointer mr-2">Import CSV<input type="file" id="csv-upload" accept=".csv" class="hidden"></label><button id="close-product-btn" class="bg-gray-200 px-3 py-2 rounded">Close</button></div></div><div class="overflow-auto border rounded flex-grow"><table class="w-full text-sm"><thead class="bg-gray-50 sticky top-0"><tr><th class="px-4 py-2 text-left">Item</th><th class="px-4 py-2 text-left">Desc</th></tr></thead><tbody id="product-list-body" class="divide-y"></tbody></table></div></div></div>
+    
+    <!-- Search Modal -->
+    <div id="search-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col"><div class="flex justify-between mb-4"><h3 class="text-xl font-bold">Find Item</h3><button id="close-search-btn">✕</button></div><div class="mb-4 flex"><input type="text" id="search-input" placeholder="Search..." class="w-full p-3 border rounded-l"><button id="search-modal-trigger-btn" class="bg-teal-500 text-white px-4 rounded-r">🔍</button></div><div class="overflow-auto border rounded flex-grow"><table class="w-full text-sm"><thead class="bg-gray-100"><tr><th class="px-4 py-2 text-left">ID</th><th class="px-4 py-2 text-left">Loc</th><th class="px-4 py-2">Qty</th><th class="px-4 py-2 text-right">Act</th></tr></thead><tbody id="search-results-body"></tbody></table></div></div></div>
+    
+    <!-- Item Picker Modal -->
+    <div id="item-selection-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col"><div class="flex justify-between mb-4"><h3 class="text-lg font-bold">Select Item</h3><button id="close-item-select-btn">✕</button></div><input type="text" id="item-select-search" placeholder="Filter items..." class="w-full p-3 border rounded mb-4"><div class="overflow-auto border rounded flex-grow"><table class="w-full text-sm"><tbody id="item-select-body" class="divide-y"></tbody></table></div></div></div>
+    
+    <!-- Map Picker Modals -->
+    <div id="move-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-lg flex flex-col max-h-screen"><h3 class="text-lg font-bold mb-2">Move Pallet</h3><p class="mb-2">Select new bay for <strong id="modal-pallet-id"></strong></p><div class="flex justify-between mb-2"><select id="move-map-level" class="border rounded"><option value="L1">L1</option><option value="L2">L2</option><option value="L3">L3</option><option value="L4">L4</option></select><span id="move-selected-display" class="font-bold">None</span></div><div id="move-map-container" class="overflow-auto border rounded bg-gray-50 flex-grow mb-4 h-64"></div><div class="flex justify-end gap-2"><button id="cancel-move-btn" class="bg-gray-200 px-4 py-2 rounded">Cancel</button><button id="confirm-move-btn" disabled class="bg-yellow-500 text-white px-4 py-2 rounded disabled:opacity-50">Confirm</button></div></div></div>
+    <div id="move-items-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-lg flex flex-col max-h-screen"><h3 class="text-lg font-bold mb-2">Move Items</h3><input type="text" id="split-pallet-id" placeholder="New Pallet ID" class="w-full p-2 border rounded mb-2"><div class="flex justify-between mb-2"><select id="split-map-level" class="border rounded"><option value="L1">L1</option><option value="L2">L2</option><option value="L3">L3</option><option value="L4">L4</option></select><span id="split-selected-display" class="font-bold">None</span></div><div id="split-map-container" class="overflow-auto border rounded bg-gray-50 flex-grow mb-4 h-64"></div><div class="flex justify-end gap-2"><button id="cancel-split-btn" class="bg-gray-200 px-4 py-2 rounded">Cancel</button><button id="confirm-split-btn" disabled class="bg-indigo-600 text-white px-4 py-2 rounded disabled:opacity-50">Move</button></div></div></div>
+    <div id="delete-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center"><div class="bg-white p-6 rounded-xl w-full max-w-sm"><h3 class="text-lg font-bold text-red-600 mb-4">Confirm Delete</h3><p class="mb-6">Permanently delete this pallet?</p><div class="flex justify-end gap-3"><button id="cancel-delete-btn" class="bg-gray-200 px-4 py-2 rounded">Cancel</button><button id="confirm-delete-btn" class="bg-red-600 text-white px-4 py-2 rounded">Delete</button></div></div></div>
+    <div id="strategy-modal" class="fixed inset-0 bg-black/50 z-50 hidden flex justify-center items-center p-4"><div class="bg-white p-6 rounded-xl w-full max-w-2xl"><h3 class="text-xl font-bold mb-4">Inventory Strategy</h3><div id="strategy-content" class="max-h-96 overflow-y-auto p-2 bg-gray-50 rounded mb-4">Loading...</div><div class="flex justify-end"><button id="close-strategy-btn" class="bg-blue-600 text-white px-4 py-2 rounded">Close</button></div></div></div>
+
+    <!-- Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, addDoc, updateDoc, deleteDoc, onSnapshot, collection, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- CONFIGURATION ---
+        const firebaseConfig = {
+          apiKey: "AIzaSyBmOJ8MmZ7aRUFsFaHOhiz9kQSyxNbulOE",
+          authDomain: "my-warehouse-app-7d6e8.firebaseapp.com",
+          projectId: "my-warehouse-app-7d6e8",
+          storageBucket: "my-warehouse-app-7d6e8.firebasestorage.app",
+          messagingSenderId: "855026649174",
+          appId: "1:855026649174:web:979354af4a043feb5813f7"
+        };
+        const COLLECTION_PATH = 'pallets';
+        const PRODUCTS_PATH = 'products';
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=`;
+        const apiKey = ""; 
+
+        // --- DIAGNOSTICS ---
+        const statusLog = document.getElementById('status-log');
+        const statusMsg = document.getElementById('status-message');
+        const log = (msg, isError = false) => {
+            console.log(msg);
+            if (isError) {
+                statusLog.classList.remove('hidden');
+                statusLog.className = "mb-4 p-4 rounded-lg bg-red-100 text-red-800 border border-red-200 text-sm";
+                statusMsg.textContent = "ERROR: " + msg;
+            }
+        };
+
+        // --- GLOBALS ---
+        let db, auth, userId;
+        let currentPalletsData = [], currentProductsData = [];
+        let mapLayoutReady = false;
+
+        // --- MAP SETUP (Corrected Layout) ---
+        const ROWS = 18; const COLUMNS = 10; const CELL_SIZE = 30;
+        const MAP_WIDTH = COLUMNS * CELL_SIZE; const MAP_HEIGHT = ROWS * CELL_SIZE;
+        const MAP_LAYOUT = [];
+        
+        try {
+            for(let i=0; i<ROWS; i++) {
+                const rNum = ROWS - i; // 18 down to 1
+                const row = [];
+                row.push(1); // Col A (1-18)
+                row.push(0); // Isle
+                // B & C: 3-16 only
+                row.push( (rNum >= 3 && rNum <= 16) ? 1 : 0 ); // B
+                row.push( (rNum >= 3 && rNum <= 16) ? 1 : 0 ); // C
+                row.push(0); row.push(0); // Isles
+                // D & E: 3-14 only
+                row.push( (rNum >= 3 && rNum <= 14) ? 1 : 0 ); // D
+                row.push( (rNum >= 3 && rNum <= 14) ? 1 : 0 ); // E
+                row.push(0); // Isle
+                // F: 1-16 only
+                row.push( (rNum >= 1 && rNum <= 16) ? 1 : 0 ); // F
+                MAP_LAYOUT.push(row);
+            }
+            mapLayoutReady = true;
+        } catch(e) { log("Map Config Error: " + e.message, true); }
+
+        const COL_TO_RACK = {0:'A', 2:'B', 3:'C', 6:'D', 7:'E', 9:'F'};
+
+        // --- INIT ---
+        const init = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                await signInAnonymously(auth);
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        enableUI();
+                        loadData();
+                    }
+                });
+            } catch (e) {
+                log(e.message, true);
+                document.getElementById('loading-indicator').innerHTML = `<span class="text-red-500 font-bold">${e.message}</span>`;
+            }
+        };
+
+        const enableUI = () => {
+            ['submit-new-pallet', 'strategy-btn', 'product-catalog-btn', 'search-btn'].forEach(id => {
+                const el = document.getElementById(id); if(el) el.disabled = false;
+            });
+            renderItemInputRows(4);
+        };
+
+        const loadData = () => {
+            onSnapshot(collection(db, COLLECTION_PATH), (snap) => {
+                currentPalletsData = [];
+                snap.forEach(doc => currentPalletsData.push({ id: doc.id, ...doc.data() }));
+                renderPalletTable();
+                refreshMaps();
+                document.getElementById('loading-indicator').classList.add('hidden');
+            }, (err) => log("DB Error: " + err.message, true));
+
+            onSnapshot(collection(db, PRODUCTS_PATH), (snap) => {
+                currentProductsData = [];
+                snap.forEach(doc => currentProductsData.push(doc.data()));
+                renderProductTable();
+            });
+        };
+
+        // --- RENDERERS ---
+        const renderPalletTable = () => {
+            const tbody = document.getElementById('pallets-table-body');
+            tbody.innerHTML = '';
+            document.getElementById('no-pallets').classList.toggle('hidden', currentPalletsData.length > 0);
+            
+            currentPalletsData.sort((a,b) => a.palletId.localeCompare(b.palletId));
+            currentPalletsData.forEach(p => {
+                const contents = Array.isArray(p.items) ? p.items.map(i=>`${i.quantity} ${i.itemName}`).join(', ') : (p.contents||'-');
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td class="px-4 py-3 font-medium">${p.palletId}</td><td class="px-4 py-3 font-bold text-blue-600">${p.location}</td><td class="px-4 py-3 text-sm truncate max-w-xs">${contents}</td><td class="px-4 py-3 text-right"><button class="edit-btn text-blue-600 bg-blue-100 px-2 py-1 rounded text-xs font-bold mr-1" data-id="${p.id}">Edit</button></td>`;
+                tr.querySelector('.edit-btn').onclick = () => { showBayDetails(p.location); document.getElementById('bay-details-panel').scrollIntoView({behavior:'smooth'}); };
+                tbody.appendChild(tr);
+            });
+        };
+
+        const renderMap = (container, level, onClick, selected) => {
+            if(!mapLayoutReady) return;
+            const occupied = new Set();
+            currentPalletsData.forEach(p => {
+                const [rack, lvl] = p.location.split('-');
+                if (level === 'ALL' || (lvl||'L1') === level) occupied.add(rack);
+            });
+
+            let svg = `<svg width="${MAP_WIDTH}" height="${MAP_HEIGHT}" viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}" xmlns="http://www.w3.org/2000/svg">`;
+            for(let i=0; i<ROWS; i++) svg += `<text x="${MAP_WIDTH-5}" y="${(i+1)*CELL_SIZE - 10}" text-anchor="end" class="map-label">${ROWS-i}</text>`;
+            for(let i=0; i<ROWS; i++) {
+                for(let j=0; j<COLUMNS; j++) {
+                    const type = MAP_LAYOUT[i][j];
+                    const x = j*CELL_SIZE, y = i*CELL_SIZE;
+                    
+                    if(type === 1 && COL_TO_RACK[j]) {
+                        const rackId = `${COL_TO_RACK[j]}${(ROWS-i).toString().padStart(2,'0')}`;
+                        const isOcc = occupied.has(rackId);
+                        let isSel = false;
+                        if(selected) {
+                            const [sRack, sLvl] = selected.split('-');
+                            if(sRack === rackId && (level === 'ALL' || sLvl === level)) isSel = true;
+                        }
+                        
+                        svg += `<rect x="${x}" y="${y}" width="${CELL_SIZE-2}" height="${CELL_SIZE-2}" 
+                                class="rack ${isOcc?'occupied':''} ${isSel?'selected':''}" 
+                                data-rack="${rackId}"/>`;
+                        svg += `<text x="${x+15}" y="${y+20}" text-anchor="middle" class="map-label" style="font-size:8px;fill:${isSel?'white':'black'}">${rackId}</text>`;
+                    } else if(type===0) {
+                        svg += `<rect x="${x}" y="${y}" width="${CELL_SIZE-2}" height="${CELL_SIZE-2}" class="isle" fill="#f1f5f9"/>`;
+                    }
+                }
+            }
+            svg += `</svg>`;
+            container.innerHTML = svg;
+            container.querySelectorAll('.rack').forEach(r => r.onclick = () => onClick(r.dataset.rack, level==='ALL'?'L1':level));
+        };
+
+        const refreshMaps = () => {
+            renderMap(document.getElementById('warehouse-map-container'), document.getElementById('level-filter').value, (r,l)=>showBayDetails(`${r}-${l}`));
+            // Re-render modal maps if open
+            if(!document.getElementById('move-modal').classList.contains('hidden')) {
+                const lvl = document.getElementById('move-map-level').value;
+                renderMap(document.getElementById('move-map-container'), lvl, handleMoveClick, selectedMoveTarget);
+            }
+            if(!document.getElementById('move-items-modal').classList.contains('hidden')) {
+                const lvl = document.getElementById('split-map-level').value;
+                renderMap(document.getElementById('split-map-container'), lvl, handleSplitClick, selectedSplitTarget);
+            }
+        };
+
+        document.getElementById('level-filter').onchange = refreshMaps;
+
+        // --- BAY LOGIC ---
+        const showBayDetails = (loc) => {
+            const [rack, lvl] = loc.split('-');
+            const fullLoc = `${rack}-${lvl||'L1'}`;
+            document.getElementById('bay-prompt-message').classList.add('hidden');
+            document.getElementById('bay-content').classList.remove('hidden');
+            document.getElementById('current-location-display').textContent = fullLoc;
+            document.getElementById('form-location').value = fullLoc;
+
+            const pallet = currentPalletsData.find(p => p.location === fullLoc);
+            window.currentOccupiedPallet = pallet;
+            window.selectedItemIndices = new Set();
+
+            const invSection = document.getElementById('current-inventory-section');
+            const addSection = document.getElementById('add-inventory-section');
+            const dataDiv = document.getElementById('current-pallet-data');
+            const btnsDiv = document.getElementById('bay-action-buttons');
+
+            if(pallet) {
+                invSection.classList.remove('hidden');
+                addSection.classList.add('hidden');
+                let items = pallet.items || [{itemName: pallet.contents, quantity: 1}];
+                window.currentOccupiedPallet.items = items;
+
+                let html = `<div class="font-bold mb-2">ID: ${pallet.palletId}</div><div class="overflow-y-auto max-h-40"><table class="w-full text-sm">`;
+                items.forEach((item, idx) => {
+                    html += `<tr>
+                        <td class="w-8"><input type="checkbox" class="item-chk" data-idx="${idx}"></td>
+                        <td>${item.itemName}</td>
+                        <td class="text-right"><input type="number" class="qty-inp w-12 border rounded text-center" data-idx="${idx}" value="${item.quantity}"></td>
+                    </tr>`;
+                });
+                html += `</table></div>`;
+                dataDiv.innerHTML = html;
+
+                btnsDiv.innerHTML = `<button id="btn-update" class="bg-blue-600 text-white w-full py-1 rounded hidden mb-2">Save Qty</button><div id="batch-btns" class="hidden flex gap-2 mb-2"><button id="btn-move-sel" class="bg-indigo-100 text-indigo-700 flex-1 py-1 rounded">Move Items</button><button id="btn-del-sel" class="bg-red-100 text-red-700 flex-1 py-1 rounded">Delete Items</button></div><div class="flex gap-2"><button id="btn-move-all" class="bg-yellow-100 text-yellow-800 flex-1 py-1 rounded">Move Pallet</button><button id="btn-del-all" class="bg-red-100 text-red-800 flex-1 py-1 rounded">Delete Pallet</button></div>`;
+
+                dataDiv.querySelectorAll('.qty-inp').forEach(inp => inp.oninput = () => document.getElementById('btn-update').classList.remove('hidden'));
+                document.getElementById('btn-update').onclick = updateQuantities;
+                
+                const checkBoxes = dataDiv.querySelectorAll('.item-chk');
+                checkBoxes.forEach(cb => cb.onchange = () => {
+                    window.selectedItemIndices.clear();
+                    checkBoxes.forEach(c => { if(c.checked) window.selectedItemIndices.add(parseInt(c.dataset.idx)); });
+                    document.getElementById('batch-btns').classList.toggle('hidden', window.selectedItemIndices.size === 0);
+                });
+
+                document.getElementById('btn-move-sel').onclick = openSplitModal;
+                document.getElementById('btn-del-sel').onclick = deleteSelectedItems;
+                document.getElementById('btn-move-all').onclick = () => openMoveModal(pallet.id, pallet.palletId);
+                document.getElementById('btn-del-all').onclick = () => openDeleteModal(pallet.id);
+
+            } else {
+                invSection.classList.add('hidden');
+                addSection.classList.remove('hidden');
+            }
+        };
+
+        // --- ACTIONS ---
+        const updateQuantities = async () => {
+            const pallet = window.currentOccupiedPallet;
+            const newItems = [];
+            document.querySelectorAll('.qty-inp').forEach(inp => {
+                const qty = parseInt(inp.value);
+                if(qty > 0) newItems.push({ ...pallet.items[inp.dataset.idx], quantity: qty });
+            });
+            const summary = newItems.map(i => `${i.quantity} ${i.itemName}`).join(', ');
+            try {
+                await updateDoc(doc(db, COLLECTION_PATH, pallet.id), { items: newItems, contents: summary });
+                showBayDetails(pallet.location); // Refresh UI
+            } catch(e) { alert(e.message); }
+        };
+
+        const deleteSelectedItems = async () => {
+            if(!confirm("Delete selected items?")) return;
+            const pallet = window.currentOccupiedPallet;
+            const newItems = pallet.items.filter((_, i) => !window.selectedItemIndices.has(i));
+            if(newItems.length === 0) {
+                await deleteDoc(doc(db, COLLECTION_PATH, pallet.id));
+            } else {
+                const summary = newItems.map(i => `${i.quantity} ${i.itemName}`).join(', ');
+                await updateDoc(doc(db, COLLECTION_PATH, pallet.id), { items: newItems, contents: summary });
+            }
+            showBayDetails(pallet.location);
+        };
+
+        // --- MODALS ---
+        let selectedMoveTarget = null;
+        let selectedSplitTarget = null;
+        let deleteTargetId = null;
+
+        const handleMoveClick = (r, l) => {
+            selectedMoveTarget = `${r}-${l}`;
+            document.getElementById('move-selected-display').textContent = selectedMoveTarget;
+            document.getElementById('confirm-move-btn').disabled = false;
+            renderMap(document.getElementById('move-map-container'), document.getElementById('move-map-level').value, handleMoveClick, selectedMoveTarget);
+        };
+
+        const handleSplitClick = (r, l) => {
+            selectedSplitTarget = `${r}-${l}`;
+            document.getElementById('split-selected-display').textContent = selectedSplitTarget;
+            document.getElementById('confirm-split-btn').disabled = false;
+            renderMap(document.getElementById('split-map-container'), document.getElementById('split-map-level').value, handleSplitClick, selectedSplitTarget);
+        };
+
+        window.openMoveModal = (id, label) => {
+            window.currentPalletIdToMove = id;
+            document.getElementById('modal-pallet-id').textContent = label;
+            document.getElementById('move-modal').classList.remove('hidden');
+            selectedMoveTarget = null;
+            document.getElementById('confirm-move-btn').disabled = true;
+            renderMap(document.getElementById('move-map-container'), 'L1', handleMoveClick, null);
+        };
+
+        window.openDeleteModal = (id) => { deleteTargetId = id; document.getElementById('delete-modal').classList.remove('hidden'); };
+        window.openSplitModal = () => {
+            document.getElementById('move-items-modal').classList.remove('hidden');
+            document.getElementById('split-pallet-id').value = window.currentOccupiedPallet.palletId + '-B';
+            selectedSplitTarget = null;
+            document.getElementById('confirm-split-btn').disabled = true;
+            renderMap(document.getElementById('split-map-container'), 'L1', handleSplitClick, null);
+        };
+
+        // Event Bindings
+        document.getElementById('confirm-move-btn').onclick = async () => {
+            await updateDoc(doc(db, COLLECTION_PATH, window.currentPalletIdToMove), { location: selectedMoveTarget, lastMoved: serverTimestamp() });
+            document.getElementById('move-modal').classList.add('hidden');
+        };
+        document.getElementById('cancel-move-btn').onclick = () => document.getElementById('move-modal').classList.add('hidden');
+
+        document.getElementById('confirm-delete-btn').onclick = async () => {
+            await deleteDoc(doc(db, COLLECTION_PATH, deleteTargetId));
+            document.getElementById('delete-modal').classList.add('hidden');
+        };
+        document.getElementById('cancel-delete-btn').onclick = () => document.getElementById('delete-modal').classList.add('hidden');
+
+        document.getElementById('confirm-split-btn').onclick = async () => {
+            const pallet = window.currentOccupiedPallet;
+            const itemsToMove = pallet.items.filter((_, i) => window.selectedItemIndices.has(i));
+            const itemsToKeep = pallet.items.filter((_, i) => !window.selectedItemIndices.has(i));
+            
+            const batch = writeBatch(db);
+            const newRef = doc(collection(db, COLLECTION_PATH));
+            const moveSummary = itemsToMove.map(i => `${i.quantity} ${i.itemName}`).join(', ');
+            
+            batch.set(newRef, {
+                palletId: document.getElementById('split-pallet-id').value,
+                location: selectedSplitTarget,
+                items: itemsToMove,
+                contents: moveSummary,
+                lastMoved: serverTimestamp()
+            });
+
+            if(itemsToKeep.length === 0) {
+                batch.delete(doc(db, COLLECTION_PATH, pallet.id));
+            } else {
+                const keepSummary = itemsToKeep.map(i => `${i.quantity} ${i.itemName}`).join(', ');
+                batch.update(doc(db, COLLECTION_PATH, pallet.id), { items: itemsToKeep, contents: keepSummary });
+            }
+            await batch.commit();
+            document.getElementById('move-items-modal').classList.add('hidden');
+        };
+        document.getElementById('cancel-split-btn').onclick = () => document.getElementById('move-items-modal').classList.add('hidden');
+
+        document.getElementById('move-map-level').onchange = (e) => renderMap(document.getElementById('move-map-container'), e.target.value, handleMoveClick, selectedMoveTarget);
+        document.getElementById('split-map-level').onchange = (e) => renderMap(document.getElementById('split-map-container'), e.target.value, handleSplitClick, selectedSplitTarget);
+
+        // --- CATALOG & SEARCH ---
+        const renderProductTable = () => {
+            const tbody = document.getElementById('product-list-body');
+            tbody.innerHTML = '';
+            currentProductsData.forEach(p => {
+                tbody.innerHTML += `<tr><td class="px-4 py-2 font-bold">${p.itemName}</td><td class="px-4 py-2">${p.description}</td></tr>`;
+            });
+        };
+
+        const renderItemSelectionList = (term) => {
+            const tbody = document.getElementById('item-select-body');
+            tbody.innerHTML = '';
+            const lower = term.toLowerCase();
+            const matches = [];
+            
+            // From Catalog
+            currentProductsData.forEach(p => {
+                if(p.itemName.toLowerCase().includes(lower) || p.description.toLowerCase().includes(lower)) {
+                    matches.push(p);
+                }
+            });
+            // From Inventory (Unique)
+            const seen = new Set(matches.map(m=>m.itemName));
+            currentPalletsData.forEach(p => {
+                (p.items||[]).forEach(i => {
+                    if(!seen.has(i.itemName) && i.itemName.toLowerCase().includes(lower)) {
+                        matches.push({itemName: i.itemName, description: 'Existing Inventory'});
+                        seen.add(i.itemName);
+                    }
+                });
+            });
+
+            matches.slice(0, 50).forEach(m => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-blue-50 cursor-pointer";
+                tr.innerHTML = `<td class="px-4 py-2 font-bold">${m.itemName}</td><td class="px-4 py-2 text-sm text-gray-600">${m.description}</td><td class="px-4 py-2 text-blue-600 font-bold">Select</td>`;
+                tr.onclick = () => { if(window.activeInput) { window.activeInput.value = m.itemName; window.activeInput.dispatchEvent(new Event('input')); } document.getElementById('item-selection-modal').classList.add('hidden'); };
+                tbody.appendChild(tr);
+            });
+        };
+
+        document.getElementById('item-select-search').oninput = (e) => renderItemSelectionList(e.target.value);
+        
+        window.openItemSelect = (input) => { window.activeInput = input; document.getElementById('item-selection-modal').classList.remove('hidden'); renderItemSelectionList(''); document.getElementById('item-select-search').focus(); };
+        document.getElementById('close-item-select-btn').onclick = () => document.getElementById('item-selection-modal').classList.add('hidden');
+
+        window.renderItemInputRows = (count) => {
+            const container = document.getElementById('item-rows-container');
+            let current = container.children.length;
+            for(let i=0; i < count - current; i++) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="py-1">
+                        <div class="flex">
+                            <input type="text" class="item-input" placeholder="Item Name">
+                            <button type="button" class="search-trigger-btn" onclick="openItemSelect(this.previousElementSibling)">🔍</button>
+                        </div>
+                    </td>
+                    <td class="py-1 pl-2"><input type="number" class="w-full border rounded p-2 text-center qty-input" placeholder="Qty"></td>
+                `;
+                container.appendChild(tr);
+            }
+        };
+        document.getElementById('add-item-line').onclick = () => window.renderItemInputRows(document.getElementById('item-rows-container').children.length + 1);
+
+        document.getElementById('add-pallet-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const pid = document.getElementById('new-pallet-id').value;
+            const loc = document.getElementById('form-location').value;
+            const items = [];
+            document.querySelectorAll('#item-rows-container tr').forEach(tr => {
+                const name = tr.querySelector('.item-input').value;
+                const qty = tr.querySelector('.qty-input').value;
+                if(name && qty) items.push({itemName: name, quantity: parseInt(qty)});
+            });
+            if(items.length===0) return alert("Add items");
+            
+            const summary = items.map(i => `${i.quantity} ${i.itemName}`).join(', ');
+            await addDoc(collection(db, COLLECTION_PATH), {
+                palletId: pid, location: loc, items, contents: summary,
+                lastMoved: serverTimestamp()
+            });
+            e.target.reset();
+            document.getElementById('item-rows-container').innerHTML = '';
+            renderItemInputRows(4);
+            showBayDetails(loc);
+        };
+
+        // CSV Import
+        document.getElementById('csv-upload').onchange = (e) => {
+            const file = e.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = async (evt) => {
+                const lines = evt.target.result.split('\n');
+                const batch = writeBatch(db);
+                let count = 0;
+                // Robust CSV parser
+                const parseCSV = (text) => {
+                    const res = [];
+                    let row = [], val = '', q = false;
+                    for(let i=0;i<text.length;i++){
+                        let c=text[i], n=text[i+1];
+                        if(c==='"' && q && n==='"') { val+='"'; i++; }
+                        else if(c==='"') q=!q;
+                        else if(c===',' && !q) { row.push(val.trim()); val=''; }
+                        else if((c==='\r'||c==='\n') && !q) { row.push(val.trim()); if(row.length>0)res.push(row); row=[]; val=''; if(c==='\r'&&n==='\n')i++; }
+                        else val+=c;
+                    }
+                    if(val) row.push(val.trim()); if(row.length>0)res.push(row);
+                    return res;
+                };
+                
+                const rows = parseCSV(evt.target.result);
+                
+                for(let i=1; i<rows.length; i++) {
+                    const cols = rows[i];
+                    if(cols.length >= 2 && cols[0]) {
+                        batch.set(doc(collection(db, PRODUCTS_PATH)), { itemName: cols[0], description: cols[1], importedAt: serverTimestamp() });
+                        count++;
+                    }
+                }
+                await batch.commit();
+                alert(`Imported ${count} items.`);
+            };
+            reader.readAsText(file);
+        };
+
+        // Search logic
+        document.getElementById('search-btn').onclick = () => { document.getElementById('search-modal').classList.remove('hidden'); document.getElementById('search-input').focus(); };
+        document.getElementById('close-search-btn').onclick = () => document.getElementById('search-modal').classList.add('hidden');
+        
+        document.getElementById('search-input').oninput = (e) => {
+            const term = e.target.value.toLowerCase();
+            const tbody = document.getElementById('search-results-body'); tbody.innerHTML = '';
+            if(term.length < 2) return;
+            currentPalletsData.forEach(p => {
+                let match = false, qty = 0;
+                (p.items||[]).forEach(i => { if(i.itemName.toLowerCase().includes(term)) { match=true; qty += i.quantity; } });
+                if(match) {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td class="px-4 py-2">${p.palletId}</td><td class="px-4 py-2 font-bold text-teal-600">${p.location}</td><td class="px-4 py-2 text-center">${qty}</td><td class="px-4 py-2 text-right"><button class="bg-teal-100 text-teal-800 px-2 rounded font-bold text-xs" onclick="document.getElementById('search-modal').classList.add('hidden'); showBayDetails('${p.location}'); document.getElementById('bay-details-panel').scrollIntoView({behavior:'smooth'})">Show</button></td>`;
+                    tbody.appendChild(tr);
+                }
+            });
+        };
+        document.getElementById('search-modal-trigger-btn').onclick = () => window.openItemSelect(document.getElementById('search-input'));
+        
+        // Catalog logic...
+        document.getElementById('product-catalog-btn').onclick = () => document.getElementById('product-modal').classList.remove('hidden');
+        document.getElementById('close-product-btn').onclick = () => document.getElementById('product-modal').classList.add('hidden');
+
+        init();
+        window.showBayDetails = showBayDetails; // Global access
+    </script>
+</body>
+</html>
